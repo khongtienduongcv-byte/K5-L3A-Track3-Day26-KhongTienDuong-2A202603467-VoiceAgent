@@ -12,6 +12,13 @@ Track 3A / 3B · Voice model & agent
 Tài liệu: [Checkpoints](CHECKPOINTS.md) · [Hướng dẫn nộp](SUBMISSION.md) ·
 [Tiêu chí chấm](RUBRIC.md) · [Quy định](RULES.md) · [Thông tin nhóm](TEAM.md)
 
+> **Bài nộp cá nhân — Khổng Tiến Dương (`2A202603467`, lớp `L3A`)**
+> - **Domain:** *Trợ lý Học vụ AI* — hỏi đáp quy chế đào tạo đại học (18 mục trong [`knowledge/faq.md`](knowledge/faq.md), 20 câu đánh giá trong [`eval/questions.json`](eval/questions.json) đạt **100% retrieval accuracy**).
+> - **Bài nâng cao đã hoàn thiện:**
+>   - **Bài C — Đo latency tự động:** `LatencyObserver` ghi độ trễ từng lượt vào `logs/transcript-*.jsonl` và lệnh CLI `voice-agent latency logs/transcript-*.jsonl` thống kê `mean`, `p50`, `p90`.
+>   - **Bài D — Xử lý im lặng & kết thúc hội thoại:** `IdleTurnController` qua `on_user_turn_idle` với biến môi trường `USER_IDLE_TIMEOUT_SECS` (lần 1 hỏi lại *"Bạn còn câu hỏi nào không?"*, lần 2 chào và kết thúc phiên).
+> - **Mở rộng provider:** Hỗ trợ thêm `STT_PROVIDER=google` / `gemini` (hỗ trợ xoay nhiều API key chống rate limit), `LLM_PROVIDER=openrouter` / `gemini`, `TTS_PROVIDER=gtts` / `gemini` bên cạnh các provider mặc định.
+
 ## Mục tiêu
 
 Xây dựng một **voice agent hỏi đáp bằng tiếng Việt** chạy thời gian thực trên trình duyệt:
