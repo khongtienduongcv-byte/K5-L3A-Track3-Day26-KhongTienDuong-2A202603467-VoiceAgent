@@ -12,9 +12,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-LLM_PROVIDERS = ("openai", "anthropic")
-STT_PROVIDERS = ("openai", "deepgram")
-TTS_PROVIDERS = ("openai", "cartesia")
+LLM_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter")
+STT_PROVIDERS = ("openai", "deepgram", "gemini", "google")
+TTS_PROVIDERS = ("openai", "cartesia", "gemini", "gtts")
 
 # Provider -> biến môi trường chứa API key.
 API_KEY_ENV = {
@@ -22,15 +22,23 @@ API_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
     "cartesia": "CARTESIA_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
 }
 
 DEFAULT_MODELS = {
     ("llm", "openai"): "gpt-4.1-mini",
     ("llm", "anthropic"): "",  # để Pipecat chọn mặc định
+    ("llm", "gemini"): "gemini-3.5-flash-lite",
+    ("llm", "openrouter"): "openai/gpt-4.1-mini",
     ("stt", "openai"): "gpt-4o-transcribe",
     ("stt", "deepgram"): "nova-3",
+    ("stt", "gemini"): "gemini-3.5-flash-lite",
+    ("stt", "google"): "google-web-speech",
     ("tts", "openai"): "gpt-realtime-2.1-mini",
     ("tts", "cartesia"): "",  # để Pipecat chọn mặc định
+    ("tts", "gemini"): "gemini-3.8-flash-lite-tts",
+    ("tts", "gtts"): "google-translate-vi",
 }
 
 PLACEHOLDER_KEYS = {"", "sk-replace_me", "replace_me"}
@@ -69,6 +77,7 @@ class AgentConfig:
     vad_stop_secs: float = 0.2
     vad_confidence: float = 0.7
     allow_interruptions: bool = True
+    user_idle_timeout_secs: float = 15.0
 
     api_keys: Mapping[str, str] = field(default_factory=dict, repr=False)
 
@@ -80,10 +89,20 @@ class AgentConfig:
         return explicit or DEFAULT_MODELS.get((kind, provider), "")
 
     def required_providers(self) -> set[str]:
-        return {self.llm_provider, self.stt_provider, self.tts_provider}
+        return {
+            p
+            for p in (self.llm_provider, self.stt_provider, self.tts_provider)
+            if p in API_KEY_ENV
+        }
+
+    def api_keys_for(self, provider: str) -> tuple[str, ...]:
+        """Danh sách API key của ``provider`` (hỗ trợ nhiều key phân tách bằng dấu phẩy)."""
+        raw = self.api_keys.get(provider, "")
+        return tuple(part.strip() for part in raw.split(",") if part.strip())
 
     def api_key(self, provider: str) -> str:
-        return self.api_keys.get(provider, "")
+        keys = self.api_keys_for(provider)
+        return keys[0] if keys else ""
 
     def validate(self) -> None:
         """Ném ConfigError nếu cấu hình sai. Gom hết lỗi vào một thông báo."""
@@ -96,6 +115,7 @@ class AgentConfig:
         _check_range(errors, "TTS_SPEED", self.tts_speed, 0.25, 1.5)
         _check_range(errors, "VAD_STOP_SECS", self.vad_stop_secs, 0.1, 3.0)
         _check_range(errors, "VAD_CONFIDENCE", self.vad_confidence, 0.0, 1.0)
+        _check_range(errors, "USER_IDLE_TIMEOUT_SECS", self.user_idle_timeout_secs, 0.0, 300.0)
         _check_range(errors, "KB_TOP_K", self.kb_top_k, 1, 20)
         _check_range(errors, "KB_MIN_SCORE", self.kb_min_score, 0.0, 1.0)
 
@@ -127,8 +147,12 @@ class AgentConfig:
             f"voice={self.tts_voice} speed={self.tts_speed}",
             "vad": f"stop_secs={self.vad_stop_secs}, confidence={self.vad_confidence}",
             "interruptions": str(self.allow_interruptions),
+            "idle_timeout": (
+                f"{self.user_idle_timeout_secs}s" if self.user_idle_timeout_secs > 0 else "off"
+            ),
             **{
                 API_KEY_ENV[p]: mask_secret(self.api_key(p))
+                + (f" ({len(self.api_keys_for(p))} keys)" if len(self.api_keys_for(p)) > 1 else "")
                 for p in sorted(self.required_providers())
             },
         }
@@ -174,6 +198,9 @@ def load_config(env: Mapping[str, str] | None = None) -> AgentConfig:
         vad_stop_secs=_parse(errors, "VAD_STOP_SECS", get("VAD_STOP_SECS", "0.2"), float),
         vad_confidence=_parse(errors, "VAD_CONFIDENCE", get("VAD_CONFIDENCE", "0.7"), float),
         allow_interruptions=_parse_bool(errors, "ALLOW_INTERRUPTIONS", get("ALLOW_INTERRUPTIONS")),
+        user_idle_timeout_secs=_parse(
+            errors, "USER_IDLE_TIMEOUT_SECS", get("USER_IDLE_TIMEOUT_SECS", "15.0"), float
+        ),
         api_keys={p: get(name) for p, name in API_KEY_ENV.items()},
     )
     if errors:

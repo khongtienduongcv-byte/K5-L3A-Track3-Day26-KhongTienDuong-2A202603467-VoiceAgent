@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from .config import PROJECT_ROOT, ConfigError, load_config
 from .evaluation import accuracy, load_cases, run_eval
 from .knowledge import KnowledgeBase
+from .latency import extract_latencies, summarize_latencies
 from .tools import search_knowledge
+from .transcript import read_transcript
 
 EVAL_PATH = PROJECT_ROOT / "eval" / "questions.json"
 
@@ -75,6 +79,14 @@ def ping_provider(cfg, provider: str) -> tuple[bool, str]:
         "cartesia": (
             "https://api.cartesia.ai/voices",
             {"X-API-Key": key, "Cartesia-Version": "2025-04-16"},
+        ),
+        "gemini": (
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            {"x-goog-api-key": key},
+        ),
+        "openrouter": (
+            "https://openrouter.ai/api/v1/auth/key",
+            {"Authorization": f"Bearer {key}"},
         ),
     }
     url, headers = requests[provider]
@@ -189,6 +201,53 @@ def submission_checks() -> list[tuple[str, bool, str]]:
     return checks
 
 
+def _expand_paths(patterns: list[str]) -> list[Path]:
+    """Mở rộng glob (hữu ích trên Windows PowerShell khi wildcard không tự expand)."""
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for raw in patterns:
+        matches = sorted(glob.glob(raw))
+        candidates = [Path(m) for m in matches] if matches else [Path(raw)]
+        for path in candidates:
+            key = path.resolve()
+            if path.is_file() and key not in seen:
+                seen.add(key)
+                resolved.append(path)
+    return resolved
+
+
+def cmd_latency(args: argparse.Namespace) -> int:
+    paths = _expand_paths(args.paths)
+    if not paths:
+        print("✗ Không tìm thấy file transcript JSONL phù hợp.")
+        return 1
+
+    all_values: list[float] = []
+    for path in paths:
+        values = extract_latencies(read_transcript(path))
+        all_values.extend(values)
+        summary = summarize_latencies(values)
+        if summary is None:
+            print(f"  {path.name}: chưa có dữ liệu latency")
+        else:
+            print(
+                f"  {path.name}: n={summary.count} | mean={summary.mean_s:.3f}s | "
+                f"p50={summary.p50_s:.3f}s | p90={summary.p90_s:.3f}s | "
+                f"min={summary.min_s:.3f}s | max={summary.max_s:.3f}s"
+            )
+
+    overall = summarize_latencies(all_values)
+    if overall is None:
+        print("\n✗ Không có lượt đo latency nào trong các file đã chọn.")
+        return 1
+    print(
+        f"\nTổng hợp ({len(paths)} file, {overall.count} lượt): "
+        f"mean={overall.mean_s:.3f}s | p50={overall.p50_s:.3f}s | p90={overall.p90_s:.3f}s | "
+        f"min={overall.min_s:.3f}s | max={overall.max_s:.3f}s"
+    )
+    return 0
+
+
 def cmd_submission_check(args: argparse.Namespace) -> int:
     checks = submission_checks()
     for name, ok, detail in checks:
@@ -218,6 +277,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--host", default="localhost")
     run.add_argument("--port", type=int, default=7860)
     run.set_defaults(func=cmd_run)
+
+    lat = sub.add_parser(
+        "latency", help="Thống kê latency (mean, p90) từ các file logs/transcript-*.jsonl"
+    )
+    lat.add_argument("paths", nargs="+", help="Đường dẫn hoặc mẫu glob tới file transcript JSONL")
+    lat.set_defaults(func=cmd_latency)
 
     sub.add_parser("submission-check", help="Checklist trước khi nộp bài").set_defaults(
         func=cmd_submission_check
